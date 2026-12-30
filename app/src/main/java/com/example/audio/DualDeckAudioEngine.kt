@@ -1,8 +1,10 @@
 package com.example.audio
 
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Process
 import kotlin.math.PI
 import kotlin.math.abs
@@ -30,6 +32,12 @@ data class EngineTelemetry(
     val deckBBeatGuide: GuideDirection = GuideDirection.NONE,
     val isRecording: Boolean = false,
     val recordingMs: Long = 0L,
+    val actualBufferFrames: Int = 0,
+    val estimatedLatencyMs: Int = 0,
+    val activeHeadphoneMode: HeadphoneOutputMode = HeadphoneOutputMode.STEREO_MASTER,
+    val usbQuadActive: Boolean = false,
+    val deckASliceBeat: Int = 0,
+    val deckBSliceBeat: Int = 0,
 )
 
 class DeckChannelState(val id: DeckId, sampleRate: Int = 44100) {
@@ -60,6 +68,12 @@ class DeckChannelState(val id: DeckId, sampleRate: Int = 44100) {
     @Volatile var stemDrumsOn: Boolean = true
     @Volatile var fxType: DeckFxType = DeckFxType.NONE
     @Volatile var fxDepth: Float = 0.5f
+    @Volatile var cueMonitoring: Boolean = false
+    // Slip-mode Beat Roll & Slicer state
+    @Volatile var rollActive: Boolean = false
+    @Volatile var rollStartFrame: Int = 0
+    @Volatile var rollEndFrame: Int = 0
+    @Volatile var rollSlipPosition: Double = 0.0
 
     val dsp = DeckChannelStripDsp(sampleRate.toFloat())
     val stemIsolator = DeckStemIsolator(sampleRate.toFloat())
@@ -80,6 +94,8 @@ class DeckChannelState(val id: DeckId, sampleRate: Int = 44100) {
         loopActive = false
         loopStartFrame = 0
         loopEndFrame = 0
+        rollActive = false
+        rollSlipPosition = 0.0
         scratchRate = 0.0
         nudgeDelta = 0.0
         dsp.reset()
@@ -95,6 +111,8 @@ class DeckChannelState(val id: DeckId, sampleRate: Int = 44100) {
         loopActive = false
         loopStartFrame = 0
         loopEndFrame = 0
+        rollActive = false
+        rollSlipPosition = 0.0
         scratchRate = 0.0
         nudgeDelta = 0.0
         vuLevel = 0f
@@ -106,9 +124,9 @@ class DeckChannelState(val id: DeckId, sampleRate: Int = 44100) {
 }
 
 private class SamplerVoice(
-    val pcm: ShortArray,
-    var pos: Int = 0,
-    var active: Boolean = false,
+    @Volatile var pcm: ShortArray,
+    @Volatile var pos: Int = 0,
+    @Volatile var active: Boolean = false,
 )
 
 /**
@@ -125,7 +143,16 @@ class DualDeckAudioEngine(
     @Volatile var crossfaderCurve: CrossfaderCurve = CrossfaderCurve.SMOOTH
     @Volatile var masterGain: Float = 0.85f
     @Volatile var limiterEnabled: Boolean = true
-    @Volatile var lowLatencyMode: Boolean = true
+    @Volatile var bufferPreset: AudioBufferPreset = AudioBufferPreset.LOW
+    @Volatile var headphoneOutputMode: HeadphoneOutputMode = HeadphoneOutputMode.STEREO_MASTER
+    @Volatile var activeHeadphoneMode: HeadphoneOutputMode = HeadphoneOutputMode.STEREO_MASTER
+    @Volatile var masterCueMonitoring: Boolean = false
+    @Volatile var headphoneGain: Float = 0.85f
+    @Volatile var headphoneMix: Float = 0.2f
+    @Volatile private var preferredUsbDevice: AudioDeviceInfo? = null
+    @Volatile private var actualBufferFrames: Int = 0
+    @Volatile private var estimatedLatencyMs: Int = 0
+    @Volatile private var usbQuadActive: Boolean = false
 
     @Volatile private var masterVuL = 0f
     @Volatile private var masterVuR = 0f
@@ -143,48 +170,133 @@ class DualDeckAudioEngine(
 
     fun deck(id: DeckId): DeckChannelState = if (id == DeckId.A) deckA else deckB
 
-    fun start() {
-        if (running) return
-        running = true
+    fun start(
+        preset: AudioBufferPreset = bufferPreset,
+        outputMode: HeadphoneOutputMode = headphoneOutputMode,
+        usbDevice: AudioDeviceInfo? = preferredUsbDevice,
+    ): HeadphoneOutputMode {
+        if (running) return activeHeadphoneMode
+        bufferPreset = preset
+        headphoneOutputMode = outputMode
+        preferredUsbDevice = usbDevice
 
-        val minBuf = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_STEREO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(2048)
+        var resolvedMode = outputMode
+        var track: AudioTrack? = null
 
-        val bufBytes = if (lowLatencyMode) minBuf * 2 else minBuf * 4
-
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build(),
+        if (outputMode == HeadphoneOutputMode.USB_QUAD) {
+            track = tryBuildAudioTrack(
+                channelMask = AudioFormat.CHANNEL_OUT_QUAD,
+                channels = 4,
+                preset = preset,
+                preferredDevice = usbDevice,
             )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                    .build(),
-            )
-            .setBufferSizeInBytes(bufBytes)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+            if (track != null) {
+                usbQuadActive = true
+                resolvedMode = HeadphoneOutputMode.USB_QUAD
+            } else {
+                // Gracefully fall back to Split L/R mono if the OS/device rejects 4-ch output
+                usbQuadActive = false
+                resolvedMode = HeadphoneOutputMode.SPLIT_MONO
+            }
+        } else {
+            usbQuadActive = false
+        }
 
+        if (track == null) {
+            track = tryBuildAudioTrack(
+                channelMask = AudioFormat.CHANNEL_OUT_STEREO,
+                channels = 2,
+                preset = preset,
+                preferredDevice = if (outputMode == HeadphoneOutputMode.STEREO_MASTER) null else usbDevice,
+            )
+        }
+
+        if (track == null) return activeHeadphoneMode
+
+        activeHeadphoneMode = resolvedMode
         audioTrack = track
+        running = true
         track.play()
 
         audioThread = Thread(::renderLoop, "InpulseDeckAudioThread").apply {
             isDaemon = true
             start()
         }
+        return resolvedMode
     }
 
-    fun stop() {
+    private fun tryBuildAudioTrack(
+        channelMask: Int,
+        channels: Int,
+        preset: AudioBufferPreset,
+        preferredDevice: AudioDeviceInfo?,
+    ): AudioTrack? {
+        return try {
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                channelMask,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+            if (minBuf <= 0) return null
+            val safeMin = minBuf.coerceAtLeast(1024 * channels * 2)
+            val bufBytes = safeMin * preset.multiplier
+            val bytesPerFrame = channels * 2 // 16-bit PCM
+
+            val builder = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build(),
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(channelMask)
+                        .build(),
+                )
+                .setBufferSizeInBytes(bufBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                (preset == AudioBufferPreset.ULTRA_LOW || preset == AudioBufferPreset.LOW)
+            ) {
+                builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            }
+
+            val built = builder.build()
+            if (built.state != AudioTrack.STATE_INITIALIZED) {
+                built.release()
+                return null
+            }
+            if (preferredDevice != null) {
+                built.setPreferredDevice(preferredDevice)
+            }
+            actualBufferFrames = bufBytes / bytesPerFrame
+            estimatedLatencyMs = ((actualBufferFrames * 1000f) / sampleRate).toInt().coerceAtLeast(5)
+            built
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun restartWithBufferPreset(preset: AudioBufferPreset) {
+        if (bufferPreset == preset && running) return
+        stopAudioOnly()
+        start(preset, headphoneOutputMode, preferredUsbDevice)
+    }
+
+    fun restartWithHeadphoneMode(
+        mode: HeadphoneOutputMode,
+        usbDevice: AudioDeviceInfo?,
+    ): HeadphoneOutputMode {
+        stopAudioOnly()
+        return start(bufferPreset, mode, usbDevice)
+    }
+
+    private fun stopAudioOnly() {
         running = false
-        recorder.stop()
         try {
             audioThread?.join(500L)
         } catch (_: InterruptedException) {}
@@ -195,6 +307,11 @@ class DualDeckAudioEngine(
             audioTrack?.release()
         } catch (_: Exception) {}
         audioTrack = null
+    }
+
+    fun stop() {
+        recorder.stop()
+        stopAudioOnly()
     }
 
     fun beatJump(deckId: DeckId, beats: Float) {
@@ -211,11 +328,80 @@ class DualDeckAudioEngine(
         ch.position = next
     }
 
+    fun startBeatRoll(deckId: DeckId, beats: Float) {
+        val ch = deck(deckId)
+        val loaded = ch.audio ?: return
+        val framesPerBeat = (sampleRate * 60.0) / ch.baseBpm.coerceAtLeast(60f)
+        val rollLen = (framesPerBeat * beats).toInt().coerceAtLeast(512)
+        val start = ch.position.toInt().coerceIn(0, (loaded.totalFrames - 512).coerceAtLeast(0))
+        val end = (start + rollLen).coerceAtMost(loaded.totalFrames)
+        if (!ch.rollActive) {
+            ch.rollSlipPosition = ch.position
+        }
+        ch.rollStartFrame = start
+        ch.rollEndFrame = end
+        ch.rollActive = true
+    }
+
+    fun stopBeatRoll(deckId: DeckId) {
+        val ch = deck(deckId)
+        if (!ch.rollActive) return
+        val loaded = ch.audio
+        ch.rollActive = false
+        if (loaded != null) {
+            var slip = ch.rollSlipPosition
+            if (loaded.track.isBuiltIn && loaded.totalFrames > 0) {
+                slip = ((slip % loaded.totalFrames) + loaded.totalFrames) % loaded.totalFrames
+            } else {
+                slip = slip.coerceIn(0.0, (loaded.totalFrames - 1).coerceAtLeast(0).toDouble())
+            }
+            ch.position = slip
+        }
+    }
+
+    fun startSlice(deckId: DeckId, sliceIndex: Int) {
+        val ch = deck(deckId)
+        val loaded = ch.audio ?: return
+        val idx = sliceIndex.coerceIn(0, 3)
+        val framesPerBeat = (sampleRate * 60.0) / ch.baseBpm.coerceAtLeast(60f)
+        val barLen = framesPerBeat * 4.0
+        val currentRef = if (ch.rollActive) ch.rollSlipPosition else ch.position
+        val barStart = kotlin.math.floor(currentRef / barLen) * barLen
+        val sliceStart = (barStart + idx * framesPerBeat).toInt()
+            .coerceIn(0, (loaded.totalFrames - 512).coerceAtLeast(0))
+        val sliceEnd = (sliceStart + framesPerBeat.toInt()).coerceAtMost(loaded.totalFrames)
+        if (!ch.rollActive) {
+            ch.rollSlipPosition = ch.position
+        }
+        ch.position = sliceStart.toDouble()
+        ch.rollStartFrame = sliceStart
+        ch.rollEndFrame = sliceEnd
+        ch.rollActive = true
+    }
+
+    fun stopSlice(deckId: DeckId) = stopBeatRoll(deckId)
+
     fun triggerSampler(padIndex: Int) {
         if (padIndex !in samplerVoices.indices) return
         val voice = samplerVoices[padIndex]
         voice.pos = 0
         voice.active = true
+    }
+
+    fun setCustomSamplerPcm(padIndex: Int, pcm: ShortArray) {
+        if (padIndex !in samplerVoices.indices || pcm.size < 2) return
+        val voice = samplerVoices[padIndex]
+        voice.active = false
+        voice.pos = 0
+        voice.pcm = pcm
+    }
+
+    fun resetSamplerSlot(padIndex: Int) {
+        if (padIndex !in samplerVoices.indices) return
+        val voice = samplerVoices[padIndex]
+        voice.active = false
+        voice.pos = 0
+        voice.pcm = BuiltInDemoTracks.renderSamplerPad(padIndex)
     }
 
     fun syncDeckToOpposite(targetId: DeckId) {
@@ -240,8 +426,11 @@ class DualDeckAudioEngine(
 
     private fun renderLoop() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-        val blockFrames = 512
-        val outBuf = ShortArray(blockFrames * 2)
+        val blockFrames = bufferPreset.blockFrames
+        val mode = activeHeadphoneMode
+        val isQuad = mode == HeadphoneOutputMode.USB_QUAD && usbQuadActive
+        val masterRecordBuf = ShortArray(blockFrames * 2) // Always true stereo master for WAV recorder
+        val outBuf = if (isQuad) ShortArray(blockFrames * 4) else ShortArray(blockFrames * 2)
         val tmpStemA = FloatArray(2)
         val tmpStemB = FloatArray(2)
         val tmpFxA = FloatArray(2)
@@ -250,6 +439,11 @@ class DualDeckAudioEngine(
         while (running) {
             val (cfA, cfB) = computeCrossfaderGains(crossfader, crossfaderCurve)
             val mGain = masterGain
+            val hpGain = headphoneGain
+            val hpMix = headphoneMix
+            val cueA = deckA.cueMonitoring
+            val cueB = deckB.cueMonitoring
+            val cueMaster = masterCueMonitoring
 
             deckA.dsp.updateParameters(deckA.gain, deckA.eqLow, deckA.eqMid, deckA.eqHigh, deckA.filter)
             deckB.dsp.updateParameters(deckB.gain, deckB.eqLow, deckB.eqMid, deckB.eqHigh, deckB.filter)
@@ -326,13 +520,68 @@ class DualDeckAudioEngine(
                 sumSqML += sL * sL
                 sumSqMR += sR * sR
 
-                outBuf[i * 2] = (sL * 32767f).toInt().coerceIn(-32768, 32767).toShort()
-                outBuf[i * 2 + 1] = (sR * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                val mShortL = (sL * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                val mShortR = (sR * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                masterRecordBuf[i * 2] = mShortL
+                masterRecordBuf[i * 2 + 1] = mShortR
+
+                // Pre-fader headphone PFL cue bus (works even when channel fader or crossfader is closed!)
+                var cueL = 0f
+                var cueR = 0f
+                if (cueA) {
+                    cueL += tmpFxA[0]
+                    cueR += tmpFxA[1]
+                }
+                if (cueB) {
+                    cueL += tmpFxB[0]
+                    cueR += tmpFxB[1]
+                }
+                val hasDeckCue = cueA || cueB
+                val hpL: Float
+                val hpR: Float
+                if (cueMaster && !hasDeckCue) {
+                    hpL = sL * hpGain
+                    hpR = sR * hpGain
+                } else if (cueMaster && hasDeckCue) {
+                    hpL = (cueL * (1f - hpMix * 0.6f) + sL * (0.4f + hpMix * 0.6f)) * hpGain
+                    hpR = (cueR * (1f - hpMix * 0.6f) + sR * (0.4f + hpMix * 0.6f)) * hpGain
+                } else if (hasDeckCue) {
+                    hpL = (cueL * (1f - hpMix) + sL * hpMix) * hpGain
+                    hpR = (cueR * (1f - hpMix) + sR * hpMix) * hpGain
+                } else {
+                    hpL = 0f
+                    hpR = 0f
+                }
+
+                val safeHpL = if (limiterEnabled) DeckChannelStripDsp.softLimit(hpL) else hpL
+                val safeHpR = if (limiterEnabled) DeckChannelStripDsp.softLimit(hpR) else hpR
+
+                when {
+                    isQuad -> {
+                        // Ch 1-2: Master Stereo | Ch 3-4: Headphone Cue Stereo
+                        val base = i * 4
+                        outBuf[base] = mShortL
+                        outBuf[base + 1] = mShortR
+                        outBuf[base + 2] = (safeHpL * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                        outBuf[base + 3] = (safeHpR * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                    }
+                    mode == HeadphoneOutputMode.SPLIT_MONO -> {
+                        // Left Ear/Speaker = Master Mono | Right Ear/Headphones = Cue/PFL Mono
+                        val mMono = ((sL + sR) * 0.5f * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                        val cMono = ((safeHpL + safeHpR) * 0.5f * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+                        outBuf[i * 2] = mMono
+                        outBuf[i * 2 + 1] = cMono
+                    }
+                    else -> {
+                        outBuf[i * 2] = mShortL
+                        outBuf[i * 2 + 1] = mShortR
+                    }
+                }
             }
 
-            // Stream master mix to WAV file when REC is active
+            // Stream true stereo master mix to WAV file (never split-mono or headphone cue!)
             if (recorder.isRecording) {
-                recorder.writeBlock(outBuf, outBuf.size)
+                recorder.writeBlock(masterRecordBuf, masterRecordBuf.size)
             }
 
             // Smooth RMS & peak-hold VU tracking
@@ -386,7 +635,23 @@ class DualDeckAudioEngine(
 
         var nextPos = pos + step
 
-        if (d.loopActive && d.loopEndFrame > d.loopStartFrame + 64) {
+        // Advance silent slip playhead while Beat Roll / Slicer is held
+        if (d.rollActive) {
+            d.rollSlipPosition += step
+            if (loaded.track.isBuiltIn && d.rollSlipPosition >= total) {
+                d.rollSlipPosition -= total
+            } else if (!loaded.track.isBuiltIn && d.rollSlipPosition >= total) {
+                d.rollSlipPosition = (total - 1).toDouble()
+            }
+        }
+
+        if (d.rollActive && d.rollEndFrame > d.rollStartFrame + 64) {
+            if (nextPos >= d.rollEndFrame) {
+                nextPos = d.rollStartFrame + (nextPos - d.rollEndFrame) % (d.rollEndFrame - d.rollStartFrame)
+            } else if (nextPos < d.rollStartFrame) {
+                nextPos = d.rollStartFrame.toDouble()
+            }
+        } else if (d.loopActive && d.loopEndFrame > d.loopStartFrame + 64) {
             if (nextPos >= d.loopEndFrame) {
                 nextPos = d.loopStartFrame + (nextPos - d.loopEndFrame)
             } else if (nextPos < d.loopStartFrame) {
@@ -489,6 +754,19 @@ class DualDeckAudioEngine(
             deckBBeatGuide = beatGuideB,
             isRecording = recorder.isRecording,
             recordingMs = recorder.recordedMs,
+            actualBufferFrames = actualBufferFrames,
+            estimatedLatencyMs = estimatedLatencyMs,
+            activeHeadphoneMode = activeHeadphoneMode,
+            usbQuadActive = usbQuadActive,
+            deckASliceBeat = computeCurrentSliceBeat(deckA),
+            deckBSliceBeat = computeCurrentSliceBeat(deckB),
         )
+    }
+
+    private fun computeCurrentSliceBeat(d: DeckChannelState): Int {
+        if (d.audio == null) return 0
+        val fpb = (sampleRate * 60.0) / d.baseBpm.coerceAtLeast(60f)
+        val pos = if (d.rollActive) d.rollSlipPosition else d.position
+        return (kotlin.math.floor(pos / fpb).toInt() % 4 + 4) % 4
     }
 }

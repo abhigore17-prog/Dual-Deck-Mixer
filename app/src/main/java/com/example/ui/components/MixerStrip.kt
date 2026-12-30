@@ -40,6 +40,7 @@ import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LedGold
+import com.example.ui.theme.LedGoldDim
 import com.example.ui.theme.LedRed
 import com.example.ui.theme.SpaceGroteskFamily
 import com.example.ui.theme.SurfaceControl
@@ -58,6 +59,7 @@ fun MixerStrip(
     masterPeakL: Float,
     masterPeakR: Float,
     masterClipping: Boolean,
+    masterCueMonitoring: Boolean = false,
     onGainChange: (DeckId, Float) -> Unit,
     onEqHighChange: (DeckId, Float) -> Unit,
     onEqMidChange: (DeckId, Float) -> Unit,
@@ -65,6 +67,7 @@ fun MixerStrip(
     onFilterChange: (DeckId, Float) -> Unit,
     onVolumeChange: (DeckId, Float) -> Unit,
     onTogglePfl: (DeckId) -> Unit,
+    onToggleMasterPfl: () -> Unit = {},
     onCrossfaderChange: (Float) -> Unit,
     onMasterGainChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -78,28 +81,30 @@ fun MixerStrip(
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // 1. Compact Master Strip + PFL Cue buttons (fits cleanly in 56dp height)
+        // 1. Compact Master Strip + Dedicated A / MSTR / B Headphone Cue Buttons
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
                 .background(SurfaceDeck)
                 .border(1.dp, if (masterClipping) LedRed else BorderSubtle, RoundedCornerShape(8.dp))
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             PflCueButton(
-                deckId = DeckId.A,
+                label = "A",
+                contentDescription = "Headphone cue Deck A",
                 active = deckA.isCueMonitoring,
                 accent = DeckACyan,
                 dim = DeckACyanDim,
+                testTagName = "pfl_deck_a_button",
                 onClick = { onTogglePfl(DeckId.A) },
             )
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 RotaryKnob(
                     label = "MSTR",
@@ -108,11 +113,20 @@ fun MixerStrip(
                     onValueChange = onMasterGainChange,
                     resetValue = 0.85f,
                     isBipolar = false,
-                    knobSize = 48.dp,
+                    knobSize = 46.dp,
+                )
+                PflCueButton(
+                    label = "M",
+                    contentDescription = "Monitor Master mix in headphones",
+                    active = masterCueMonitoring,
+                    accent = LedGold,
+                    dim = LedGoldDim,
+                    testTagName = "pfl_master_button",
+                    onClick = onToggleMasterPfl,
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.height(42.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.height(40.dp),
                 ) {
                     VuMeter(level = masterVuL, peak = masterPeakL, segments = 8)
                     VuMeter(level = masterVuR, peak = masterPeakR, segments = 8)
@@ -120,10 +134,12 @@ fun MixerStrip(
             }
 
             PflCueButton(
-                deckId = DeckId.B,
+                label = "B",
+                contentDescription = "Headphone cue Deck B",
                 active = deckB.isCueMonitoring,
                 accent = DeckBAmber,
                 dim = DeckBAmberDim,
+                testTagName = "pfl_deck_b_button",
                 onClick = { onTogglePfl(DeckId.B) },
             )
         }
@@ -292,10 +308,12 @@ private fun ChannelKnobGrid(
 
 @Composable
 private fun PflCueButton(
-    deckId: DeckId,
+    label: String,
+    contentDescription: String,
     active: Boolean,
     accent: Color,
     dim: Color,
+    testTagName: String,
     onClick: () -> Unit,
 ) {
     Box(
@@ -305,24 +323,27 @@ private fun PflCueButton(
             .background(if (active) dim else SurfaceControl)
             .border(1.dp, if (active) accent else BorderHairline, RoundedCornerShape(7.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = 7.dp, vertical = 10.dp)
+            .testTag(testTagName),
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = Icons.Filled.Headphones,
-                contentDescription = "Headphone cue Deck ${deckId.name}",
+                contentDescription = contentDescription,
                 tint = if (active) accent else InkMuted,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(13.dp),
             )
             Text(
-                text = deckId.name,
+                text = label,
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
+                maxLines = 1,
+                softWrap = false,
                 color = if (active) accent else InkPrimary,
             )
         }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,11 +77,12 @@ import java.util.Locale
 
 private val HotCuePadColors = listOf(LedGreen, LedGold, LedPurple, LedRed)
 private val AutoLoopBeats = listOf(1f, 2f, 4f, 8f)
+private val BeatRollBeats = listOf(0.5f, 0.25f, 0.125f, 0.0625f)
+private val BeatRollLabels = listOf("1/2", "1/4", "1/8", "1/16")
 private val BeatJumpValues = listOf(-4f, -1f, 1f, 4f)
 private val BeatJumpLabels = listOf("« 4", "‹ 1", "1 ›", "4 »")
 private val StemLabels = listOf("VOCAL", "INSTR", "BASS", "DRUMS")
 private val StemColors = listOf(LedPurple, DeckACyan, LedGold, LedGreen)
-private val SamplerLabels = listOf("HORN", "RISER", "DROP", "CLAP")
 private val DeckFxChoices = listOf(DeckFxType.ECHO, DeckFxType.FLANGE, DeckFxType.GATE, DeckFxType.CRUSH)
 
 @Composable
@@ -87,6 +90,8 @@ fun DeckPanel(
     deck: DeckState,
     showBeatmatchGuide: Boolean,
     activeSamplerFlash: Int?,
+    samplerLabels: List<String> = listOf("HORN", "RISER", "DROP", "CLAP"),
+    customSamplerSlots: Set<Int> = emptySet(),
     onOpenLoadCrate: () -> Unit,
     onEjectTrack: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -102,11 +107,16 @@ fun DeckPanel(
     onHotCueTap: (Int) -> Unit,
     onHotCueLongPress: (Int) -> Unit,
     onLoopTap: (Float) -> Unit,
+    onBeatRollPress: (Float) -> Unit = {},
+    onBeatRollRelease: () -> Unit = {},
+    onSlicePress: (Int) -> Unit = {},
+    onSliceRelease: () -> Unit = {},
     onStemTap: (Int) -> Unit,
     onBeatJumpTap: (Float) -> Unit,
     onFxTap: (DeckFxType) -> Unit,
     onFxDepthChange: (Float) -> Unit,
     onSamplerTap: (Int) -> Unit,
+    onSamplerLongPress: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val accent = if (deck.id == DeckId.A) DeckACyan else DeckBAmber
@@ -528,7 +538,7 @@ fun DeckPanel(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 PadMode.entries.forEach { mode ->
                     val selected = deck.padMode == mode
@@ -540,7 +550,7 @@ fun DeckPanel(
                             .background(if (selected) accentDim else SurfaceStrip)
                             .border(1.dp, if (selected) accent else BorderSubtle, RoundedCornerShape(5.dp))
                             .clickable { onPadModeChange(mode) }
-                            .padding(horizontal = 2.dp, vertical = 5.dp)
+                            .padding(horizontal = 1.dp, vertical = 5.dp)
                             .testTag("pad_mode_${mode.name.lowercase()}_deck_${tagSuffix}"),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -548,7 +558,7 @@ fun DeckPanel(
                             text = mode.label,
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
+                            fontSize = 8.sp,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -568,12 +578,19 @@ fun DeckPanel(
                         slot = slot,
                         accent = accent,
                         activeSamplerFlash = activeSamplerFlash,
+                        samplerLabel = samplerLabels.getOrElse(slot) { "PAD ${slot + 1}" },
+                        isCustomSample = customSamplerSlots.contains(slot),
                         onHotCueTap = { onHotCueTap(slot) },
                         onHotCueLongPress = { onHotCueLongPress(slot) },
                         onLoopTap = { onLoopTap(AutoLoopBeats[slot]) },
+                        onBeatRollPress = { onBeatRollPress(BeatRollBeats[slot]) },
+                        onBeatRollRelease = onBeatRollRelease,
+                        onSlicePress = { onSlicePress(slot) },
+                        onSliceRelease = onSliceRelease,
                         onStemTap = { onStemTap(slot) },
                         onBeatJumpTap = { onBeatJumpTap(BeatJumpValues[slot]) },
                         onSamplerTap = { onSamplerTap(slot) },
+                        onSamplerLongPress = { onSamplerLongPress(slot) },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -636,14 +653,22 @@ private fun PerformancePadCell(
     slot: Int,
     accent: Color,
     activeSamplerFlash: Int?,
+    samplerLabel: String,
+    isCustomSample: Boolean,
     onHotCueTap: () -> Unit,
     onHotCueLongPress: () -> Unit,
     onLoopTap: () -> Unit,
+    onBeatRollPress: () -> Unit,
+    onBeatRollRelease: () -> Unit,
+    onSlicePress: () -> Unit,
+    onSliceRelease: () -> Unit,
     onStemTap: () -> Unit,
     onBeatJumpTap: () -> Unit,
     onSamplerTap: () -> Unit,
+    onSamplerLongPress: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val deckTag = deck.id.name.lowercase()
     when (deck.padMode) {
         PadMode.HOT_CUE -> {
             val cue = deck.hotCues[slot]
@@ -701,6 +726,106 @@ private fun PerformancePadCell(
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 9.sp,
                         color = if (active) LedGreen else InkMuted,
+                    )
+                }
+            }
+        }
+        PadMode.BEAT_ROLL -> {
+            val beats = BeatRollBeats[slot]
+            val held = deck.activeRollBeats == beats
+            Box(
+                modifier = modifier
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (held) LedRed.copy(alpha = 0.28f) else SurfaceControl)
+                    .border(1.5.dp, if (held) LedRed else LedGold.copy(alpha = 0.6f), RoundedCornerShape(7.dp))
+                    .pointerInput(deck.id, beats) {
+                        detectTapGestures(
+                            onPress = {
+                                onBeatRollPress()
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    onBeatRollRelease()
+                                }
+                            },
+                        )
+                    }
+                    .testTag("roll_pad_${slot}_deck_${deckTag}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = BeatRollLabels[slot],
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = if (held) LedRed else LedGold,
+                    )
+                    Text(
+                        text = if (held) "ROLL" else "HOLD",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 8.sp,
+                        color = if (held) InkPrimary else InkMuted,
+                    )
+                }
+            }
+        }
+        PadMode.SLICER -> {
+            val isCurrentBeat = deck.track != null && deck.slicerCurrentBeat == slot
+            val isHeld = deck.slicerHeldSlice == slot
+            val bg = when {
+                isHeld -> accent.copy(alpha = 0.35f)
+                isCurrentBeat -> LedGreenDim
+                else -> SurfaceControl
+            }
+            val borderColor = when {
+                isHeld -> accent
+                isCurrentBeat -> LedGreen
+                else -> BorderHairline
+            }
+            Box(
+                modifier = modifier
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(bg)
+                    .border(1.5.dp, borderColor, RoundedCornerShape(7.dp))
+                    .pointerInput(deck.id, slot) {
+                        detectTapGestures(
+                            onPress = {
+                                onSlicePress()
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    onSliceRelease()
+                                }
+                            },
+                        )
+                    }
+                    .testTag("slice_pad_${slot}_deck_${deckTag}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "S${slot + 1}",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = when {
+                            isHeld -> accent
+                            isCurrentBeat -> LedGreen
+                            else -> InkPrimary
+                        },
+                    )
+                    Text(
+                        text = when {
+                            isHeld -> "LOOP"
+                            isCurrentBeat -> "NOW"
+                            else -> "BEAT"
+                        },
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 8.sp,
+                        color = if (isCurrentBeat || isHeld) InkPrimary else InkMuted,
                     )
                 }
             }
@@ -768,22 +893,44 @@ private fun PerformancePadCell(
         }
         PadMode.SAMPLER -> {
             val flashing = activeSamplerFlash == slot
+            val borderClr = when {
+                flashing -> accent
+                isCustomSample -> LedGold
+                else -> BorderHairline
+            }
             Box(
                 modifier = modifier
                     .height(48.dp)
                     .clip(RoundedCornerShape(7.dp))
                     .background(if (flashing) accent.copy(alpha = 0.45f) else SurfaceControl)
-                    .border(1.5.dp, if (flashing) accent else BorderHairline, RoundedCornerShape(7.dp))
-                    .clickable(onClick = onSamplerTap),
+                    .border(1.5.dp, borderClr, RoundedCornerShape(7.dp))
+                    .combinedClickable(onClick = onSamplerTap, onLongClick = onSamplerLongPress)
+                    .testTag("sampler_pad_${slot}_deck_${deckTag}"),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = SamplerLabels[slot],
-                    fontFamily = SpaceGroteskFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    color = if (flashing) InkPrimary else accent,
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = samplerLabel,
+                        fontFamily = SpaceGroteskFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = when {
+                            flashing -> InkPrimary
+                            isCustomSample -> LedGold
+                            else -> accent
+                        },
+                    )
+                    Text(
+                        text = if (isCustomSample) "CUSTOM" else "HOLD LOAD",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 7.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        color = if (isCustomSample) LedGold.copy(alpha = 0.85f) else InkMuted,
+                    )
+                }
             }
         }
     }

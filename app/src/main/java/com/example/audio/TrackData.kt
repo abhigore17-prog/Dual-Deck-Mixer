@@ -14,12 +14,20 @@ enum class PitchRange(val percent: Float, val label: String) {
     RANGE_50(0.50f, "±50%"),
 }
 
+enum class HeadphoneOutputMode(val label: String, val shortLabel: String) {
+    STEREO_MASTER("Master Only", "MSTR"),
+    SPLIT_MONO("Split L/R Cable", "SPLIT"),
+    USB_QUAD("USB 4-Channel", "4-CH"),
+}
+
 enum class PadMode(val label: String) {
     HOT_CUE("CUE"),
     AUTO_LOOP("LOOP"),
-    STEMS("STEMS"),
+    BEAT_ROLL("ROLL"),
+    SLICER("SLICE"),
+    STEMS("STEM"),
     BEAT_JUMP("JUMP"),
-    SAMPLER("FX PAD"),
+    SAMPLER("SMP"),
 }
 
 enum class DeckFxType(val label: String) {
@@ -132,6 +140,10 @@ data class DeckState(
     // VirtualDJ-style Deck FX Rack
     val fxType: DeckFxType = DeckFxType.NONE,
     val fxDepth: Float = 0.5f,
+    // Beat Roll & Slicer live state
+    val activeRollBeats: Float? = null,
+    val slicerCurrentBeat: Int = 0, // 0..3 highlighted slice in 4-beat bar
+    val slicerHeldSlice: Int? = null,
 ) {
     val progress: Float
         get() = if (totalFrames > 0) (positionFrames.toFloat() / totalFrames).coerceIn(0f, 1f) else 0f

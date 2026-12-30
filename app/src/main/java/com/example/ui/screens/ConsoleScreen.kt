@@ -83,6 +83,7 @@ fun ConsoleScreen(
     state: DjUiState,
     viewModel: DjViewModel,
     onPickAudioFile: () -> Unit,
+    onPickSamplerFile: (Int) -> Unit = {},
 ) {
     var compactTab by remember { mutableIntStateOf(0) } // 0 = Deck A, 1 = Mixer, 2 = Deck B
 
@@ -193,6 +194,8 @@ fun ConsoleScreen(
                             deck = state.deckA,
                             showBeatmatchGuide = state.beatmatchGuideEnabled,
                             activeSamplerFlash = state.activeSamplerFlash,
+                            samplerLabels = state.samplerLabels,
+                            customSamplerSlots = state.customSamplerSlots,
                             onOpenLoadCrate = { viewModel.openLibraryForDeck(DeckId.A) },
                             onEjectTrack = { viewModel.ejectTrack(DeckId.A) },
                             onTogglePlay = { viewModel.togglePlay(DeckId.A) },
@@ -208,11 +211,16 @@ fun ConsoleScreen(
                             onHotCueTap = { viewModel.triggerHotCue(DeckId.A, it) },
                             onHotCueLongPress = { viewModel.clearHotCue(DeckId.A, it) },
                             onLoopTap = { viewModel.toggleAutoLoop(DeckId.A, it) },
+                            onBeatRollPress = { viewModel.startBeatRoll(DeckId.A, it) },
+                            onBeatRollRelease = { viewModel.stopBeatRoll(DeckId.A) },
+                            onSlicePress = { viewModel.startSlice(DeckId.A, it) },
+                            onSliceRelease = { viewModel.stopSlice(DeckId.A) },
                             onStemTap = { viewModel.toggleStem(DeckId.A, it) },
                             onBeatJumpTap = { viewModel.beatJump(DeckId.A, it) },
                             onFxTap = { viewModel.setDeckFx(DeckId.A, it) },
                             onFxDepthChange = { viewModel.setDeckFxDepth(DeckId.A, it) },
                             onSamplerTap = { viewModel.triggerSamplerPad(it) },
+                            onSamplerLongPress = onPickSamplerFile,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
 
@@ -226,6 +234,7 @@ fun ConsoleScreen(
                             masterPeakL = state.masterPeakL,
                             masterPeakR = state.masterPeakR,
                             masterClipping = state.masterClipping,
+                            masterCueMonitoring = state.masterCueMonitoring,
                             onGainChange = viewModel::setGain,
                             onEqHighChange = viewModel::setEqHigh,
                             onEqMidChange = viewModel::setEqMid,
@@ -233,6 +242,7 @@ fun ConsoleScreen(
                             onFilterChange = viewModel::setFilter,
                             onVolumeChange = viewModel::setVolume,
                             onTogglePfl = viewModel::toggleCueMonitoring,
+                            onToggleMasterPfl = viewModel::toggleMasterCueMonitoring,
                             onCrossfaderChange = viewModel::setCrossfader,
                             onMasterGainChange = viewModel::setMasterGain,
                             modifier = Modifier.width(264.dp).fillMaxHeight(),
@@ -242,6 +252,8 @@ fun ConsoleScreen(
                             deck = state.deckB,
                             showBeatmatchGuide = state.beatmatchGuideEnabled,
                             activeSamplerFlash = state.activeSamplerFlash,
+                            samplerLabels = state.samplerLabels,
+                            customSamplerSlots = state.customSamplerSlots,
                             onOpenLoadCrate = { viewModel.openLibraryForDeck(DeckId.B) },
                             onEjectTrack = { viewModel.ejectTrack(DeckId.B) },
                             onTogglePlay = { viewModel.togglePlay(DeckId.B) },
@@ -257,11 +269,16 @@ fun ConsoleScreen(
                             onHotCueTap = { viewModel.triggerHotCue(DeckId.B, it) },
                             onHotCueLongPress = { viewModel.clearHotCue(DeckId.B, it) },
                             onLoopTap = { viewModel.toggleAutoLoop(DeckId.B, it) },
+                            onBeatRollPress = { viewModel.startBeatRoll(DeckId.B, it) },
+                            onBeatRollRelease = { viewModel.stopBeatRoll(DeckId.B) },
+                            onSlicePress = { viewModel.startSlice(DeckId.B, it) },
+                            onSliceRelease = { viewModel.stopSlice(DeckId.B) },
                             onStemTap = { viewModel.toggleStem(DeckId.B, it) },
                             onBeatJumpTap = { viewModel.beatJump(DeckId.B, it) },
                             onFxTap = { viewModel.setDeckFx(DeckId.B, it) },
                             onFxDepthChange = { viewModel.setDeckFxDepth(DeckId.B, it) },
                             onSamplerTap = { viewModel.triggerSamplerPad(it) },
+                            onSamplerLongPress = onPickSamplerFile,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
@@ -310,6 +327,8 @@ fun ConsoleScreen(
                                     deck = state.deckA,
                                     showBeatmatchGuide = state.beatmatchGuideEnabled,
                                     activeSamplerFlash = state.activeSamplerFlash,
+                                    samplerLabels = state.samplerLabels,
+                                    customSamplerSlots = state.customSamplerSlots,
                                     onOpenLoadCrate = { viewModel.openLibraryForDeck(DeckId.A) },
                                     onEjectTrack = { viewModel.ejectTrack(DeckId.A) },
                                     onTogglePlay = { viewModel.togglePlay(DeckId.A) },
@@ -325,11 +344,16 @@ fun ConsoleScreen(
                                     onHotCueTap = { viewModel.triggerHotCue(DeckId.A, it) },
                                     onHotCueLongPress = { viewModel.clearHotCue(DeckId.A, it) },
                                     onLoopTap = { viewModel.toggleAutoLoop(DeckId.A, it) },
+                                    onBeatRollPress = { viewModel.startBeatRoll(DeckId.A, it) },
+                                    onBeatRollRelease = { viewModel.stopBeatRoll(DeckId.A) },
+                                    onSlicePress = { viewModel.startSlice(DeckId.A, it) },
+                                    onSliceRelease = { viewModel.stopSlice(DeckId.A) },
                                     onStemTap = { viewModel.toggleStem(DeckId.A, it) },
                                     onBeatJumpTap = { viewModel.beatJump(DeckId.A, it) },
                                     onFxTap = { viewModel.setDeckFx(DeckId.A, it) },
                                     onFxDepthChange = { viewModel.setDeckFxDepth(DeckId.A, it) },
                                     onSamplerTap = { viewModel.triggerSamplerPad(it) },
+                                    onSamplerLongPress = onPickSamplerFile,
                                 )
                                 1 -> MixerStrip(
                                     deckA = state.deckA,
@@ -341,6 +365,7 @@ fun ConsoleScreen(
                                     masterPeakL = state.masterPeakL,
                                     masterPeakR = state.masterPeakR,
                                     masterClipping = state.masterClipping,
+                                    masterCueMonitoring = state.masterCueMonitoring,
                                     onGainChange = viewModel::setGain,
                                     onEqHighChange = viewModel::setEqHigh,
                                     onEqMidChange = viewModel::setEqMid,
@@ -348,6 +373,7 @@ fun ConsoleScreen(
                                     onFilterChange = viewModel::setFilter,
                                     onVolumeChange = viewModel::setVolume,
                                     onTogglePfl = viewModel::toggleCueMonitoring,
+                                    onToggleMasterPfl = viewModel::toggleMasterCueMonitoring,
                                     onCrossfaderChange = viewModel::setCrossfader,
                                     onMasterGainChange = viewModel::setMasterGain,
                                 )
@@ -355,6 +381,8 @@ fun ConsoleScreen(
                                     deck = state.deckB,
                                     showBeatmatchGuide = state.beatmatchGuideEnabled,
                                     activeSamplerFlash = state.activeSamplerFlash,
+                                    samplerLabels = state.samplerLabels,
+                                    customSamplerSlots = state.customSamplerSlots,
                                     onOpenLoadCrate = { viewModel.openLibraryForDeck(DeckId.B) },
                                     onEjectTrack = { viewModel.ejectTrack(DeckId.B) },
                                     onTogglePlay = { viewModel.togglePlay(DeckId.B) },
@@ -370,11 +398,16 @@ fun ConsoleScreen(
                                     onHotCueTap = { viewModel.triggerHotCue(DeckId.B, it) },
                                     onHotCueLongPress = { viewModel.clearHotCue(DeckId.B, it) },
                                     onLoopTap = { viewModel.toggleAutoLoop(DeckId.B, it) },
+                                    onBeatRollPress = { viewModel.startBeatRoll(DeckId.B, it) },
+                                    onBeatRollRelease = { viewModel.stopBeatRoll(DeckId.B) },
+                                    onSlicePress = { viewModel.startSlice(DeckId.B, it) },
+                                    onSliceRelease = { viewModel.stopSlice(DeckId.B) },
                                     onStemTap = { viewModel.toggleStem(DeckId.B, it) },
                                     onBeatJumpTap = { viewModel.beatJump(DeckId.B, it) },
                                     onFxTap = { viewModel.setDeckFx(DeckId.B, it) },
                                     onFxDepthChange = { viewModel.setDeckFxDepth(DeckId.B, it) },
                                     onSamplerTap = { viewModel.triggerSamplerPad(it) },
+                                    onSamplerLongPress = onPickSamplerFile,
                                 )
                             }
                         }
@@ -395,6 +428,9 @@ fun ConsoleScreen(
                     viewModel.setOverlay(ActiveOverlay.NONE)
                 },
                 onDeleteTrack = viewModel::removeLocalTrack,
+                onTogglePlayRecording = viewModel::togglePlayRecording,
+                onShareRecording = viewModel::shareRecording,
+                onDeleteRecording = viewModel::deleteRecording,
             )
             ActiveOverlay.MIDI_HUB -> ControllerMidiOverlay(
                 state = state,
@@ -402,6 +438,9 @@ fun ConsoleScreen(
                 onRescan = viewModel::rescanMidi,
                 onConnect = viewModel::connectMidiDevice,
                 onDisconnect = viewModel::disconnectMidi,
+                onToggleShiftLatch = viewModel::toggleShiftLatch,
+                onSyncLeds = viewModel::syncAllControllerLeds,
+                onJogSensitivityChange = viewModel::setJogSensitivity,
                 onStartLearn = viewModel::startMidiLearn,
                 onCancelLearn = viewModel::cancelMidiLearn,
                 onResetMappings = viewModel::resetMidiMappings,
@@ -411,8 +450,15 @@ fun ConsoleScreen(
                 onDismiss = { viewModel.setOverlay(ActiveOverlay.NONE) },
                 onCurveChange = viewModel::setCrossfaderCurve,
                 onPitchRangeChange = viewModel::setPitchRange,
+                onBufferPresetChange = viewModel::setAudioBufferPreset,
+                onHeadphoneModeChange = viewModel::setHeadphoneOutputMode,
+                onHeadphoneGainChange = viewModel::setHeadphoneGain,
+                onHeadphoneMixChange = viewModel::setHeadphoneMix,
+                onJogSensitivityChange = viewModel::setJogSensitivity,
+                onInvertMidiJogChange = viewModel::setInvertMidiJog,
                 onLimiterChange = viewModel::setLimiterEnabled,
                 onBeatmatchGuideChange = viewModel::setBeatmatchGuideEnabled,
+                onResetSamplers = { (0 until 4).forEach { viewModel.resetSamplerSlot(it) } },
             )
             ActiveOverlay.NONE -> Unit
         }
@@ -447,20 +493,56 @@ private fun ConsoleTopBar(
             tint = DeckACyan,
             modifier = Modifier.size(20.dp),
         )
-        Text(
-            text = "INPULSE DECK",
-            fontFamily = SpaceGroteskFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
-            letterSpacing = 0.8.sp,
-            color = InkPrimary,
-        )
+        Column(verticalArrangement = Arrangement.Center) {
+            Text(
+                text = "ABHIJEET",
+                fontFamily = SpaceGroteskFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                letterSpacing = 1.2.sp,
+                lineHeight = 14.sp,
+                maxLines = 1,
+                softWrap = false,
+                color = InkPrimary,
+            )
+            Text(
+                text = "INPULSE DECK",
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 8.sp,
+                letterSpacing = 0.8.sp,
+                lineHeight = 9.sp,
+                maxLines = 1,
+                softWrap = false,
+                color = DeckACyan,
+            )
+        }
 
         val bpmDelta = kotlin.math.abs(state.deckA.effectiveBpm - state.deckB.effectiveBpm)
         val bothLoaded = state.deckA.track != null && state.deckB.track != null
         val locked = bothLoaded && bpmDelta < 0.25f
 
         Spacer(Modifier.weight(1f))
+
+        if (state.isShiftActive) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(LedGoldDim)
+                    .border(1.dp, LedGold, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = "SHIFT",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    color = LedGold,
+                )
+            }
+        }
 
         if (bothLoaded) {
             Box(
