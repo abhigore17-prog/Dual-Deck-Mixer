@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Guillemot / Hercules DJControl vendor ID 0x06F8 (1784 decimal), USB MIDI class 1 / subclass 3 -->
+    <usb-device vendor-id="1784" />
+    <usb-device class="1" subclass="3" />
+</resources>

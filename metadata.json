@@ -1,0 +1,6 @@
+{
+  "name": "Inpulse Deck",
+  "description": "Tablet-optimized dual-deck DJ console with native USB MIDI support, MIDI Learn, and Beatmatch Guide for Hercules DJControl Inpulse 200 Mk2 on Redmi Pad SE.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
